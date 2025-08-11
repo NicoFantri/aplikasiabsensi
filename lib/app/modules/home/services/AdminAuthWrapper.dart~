@@ -1,0 +1,389 @@
+import 'package:flutter/material.dart';
+import '../theme/app_colors.dart';
+import '../views/AdminDashboardView.dart'; // Pastikan import yang benar
+import '../views/home_view.dart';
+import 'AdminService.dart';
+
+class AdminAuthWrapper extends StatefulWidget {
+  const AdminAuthWrapper({super.key});
+
+  @override
+  State<AdminAuthWrapper> createState() => _AdminAuthWrapperState();
+}
+
+class _AdminAuthWrapperState extends State<AdminAuthWrapper> {
+  bool _isLoading = true;
+  bool _isAdmin = false;
+  String _debugInfo = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _checkAdminStatus();
+  }
+
+  Future<void> _checkAdminStatus() async {
+    try {
+      setState(() {
+        _debugInfo = 'Mengecek status admin...';
+      });
+
+      // Add debug info
+      await AdminService.debugUserRole();
+
+      // Test database connection first
+      final connectionOk = await AdminService.testConnection();
+      if (!connectionOk) {
+        throw Exception('Koneksi database bermasalah');
+      }
+
+      setState(() {
+        _debugInfo = 'Koneksi database OK, mengecek role user...';
+      });
+
+      final isAdmin = await AdminService.isAdmin();
+
+      setState(() {
+        _isAdmin = isAdmin;
+        _isLoading = false;
+        _debugInfo = 'Admin check completed. IsAdmin: $isAdmin';
+      });
+
+      print('AdminAuthWrapper: isAdmin result = $isAdmin');
+
+      // If not admin, show option to make current user admin (for testing)
+      if (!isAdmin && mounted) {
+        await Future.delayed(const Duration(milliseconds: 500));
+        _showAdminSetupDialog();
+      }
+    } catch (e) {
+      print('AdminAuthWrapper: Error checking admin status: $e');
+      setState(() {
+        _isAdmin = false;
+        _isLoading = false;
+        _debugInfo = 'Error: $e';
+      });
+
+      if (mounted) {
+        _showErrorDialog(e.toString());
+      }
+    }
+  }
+
+  void _showErrorDialog(String error) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Error'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Terjadi error saat mengecek status admin:'),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.grey[100],
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                error,
+                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              _checkAdminStatus(); // Retry
+            },
+            child: const Text('Coba Lagi'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              // Go to home as regular user
+              setState(() {
+                _isAdmin = false;
+                _isLoading = false;
+              });
+            },
+            child: const Text('Lanjut sebagai User'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showAdminSetupDialog() {
+    showDialog(
+      context: context,
+      barrierDismissible: false, // Force user to make a choice
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.admin_panel_settings, color: AppColors.primary),
+            const SizedBox(width: 8),
+            const Text('Setup Admin'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Anda belum memiliki akses admin. Untuk mengakses dashboard admin, Anda perlu menjadi admin.',
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.info.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.info.withOpacity(0.3)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.info, color: AppColors.info, size: 20),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Fitur ini hanya untuk testing/development',
+                      style: TextStyle(fontSize: 12, color: AppColors.info),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              // Go to home as regular user
+              setState(() {
+                _isAdmin = false;
+                _isLoading = false;
+              });
+            },
+            child: const Text('Lanjut sebagai User'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.of(context).pop();
+              await _makeCurrentUserAdmin();
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+            ),
+            child: const Text(
+              'Jadikan Saya Admin',
+              style: TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _makeCurrentUserAdmin() async {
+    try {
+      setState(() {
+        _isLoading = true;
+        _debugInfo = 'Setting up admin account...';
+      });
+
+      print('AdminAuthWrapper: Making current user admin...');
+
+      await AdminService.makeUserAdmin();
+
+      // Wait a moment for the change to propagate
+      await Future.delayed(const Duration(seconds: 2));
+
+      setState(() {
+        _debugInfo = 'Verifying admin status...';
+      });
+
+      // Check admin status again
+      final isAdmin = await AdminService.isAdmin();
+
+      print('AdminAuthWrapper: After setup, isAdmin = $isAdmin');
+
+      setState(() {
+        _isAdmin = isAdmin;
+        _isLoading = false;
+        _debugInfo = 'Admin setup completed. IsAdmin: $isAdmin';
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(isAdmin
+                ? 'Selamat! Anda sekarang admin dan akan diarahkan ke dashboard admin'
+                : 'Gagal mengatur role admin. Silakan coba lagi atau hubungi developer.'
+            ),
+            backgroundColor: isAdmin ? AppColors.success : AppColors.error,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+
+      if (!isAdmin) {
+        // If still not admin, offer alternative
+        _showAlternativeSetupDialog();
+      }
+    } catch (e) {
+      print('AdminAuthWrapper: Error making user admin: $e');
+      setState(() {
+        _isAdmin = false;
+        _isLoading = false;
+        _debugInfo = 'Failed to setup admin: $e';
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error mengatur admin: $e'),
+            backgroundColor: AppColors.error,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+
+        _showAlternativeSetupDialog();
+      }
+    }
+  }
+
+  void _showAlternativeSetupDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Setup Admin Gagal'),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Tidak dapat mengatur akses admin secara otomatis.'),
+            SizedBox(height: 16),
+            Text(
+              'Alternatif:\n'
+                  '1. Hubungi developer untuk setup manual\n'
+                  '2. Cek database function make_current_user_admin\n'
+                  '3. Update role secara manual di database',
+              style: TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              _checkAdminStatus(); // Retry
+            },
+            child: const Text('Coba Lagi'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              setState(() {
+                _isAdmin = false;
+                _isLoading = false;
+              });
+            },
+            child: const Text('Lanjut sebagai User'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoading) {
+      return Scaffold(
+        backgroundColor: Colors.white,
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppColors.primary,
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.primary.withOpacity(0.3),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: const Icon(
+                  Icons.admin_panel_settings_rounded,
+                  size: 40,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 32),
+              const CircularProgressIndicator(
+                color: AppColors.primary,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Checking Admin Access...',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              if (_debugInfo.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 32),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[50],
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.grey[200]!),
+                  ),
+                  child: Column(
+                    children: [
+                      const Text(
+                        'Debug Info:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _debugInfo,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                          fontFamily: 'monospace',
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    print('AdminAuthWrapper: Rendering final result - isAdmin: $_isAdmin');
+
+    // PERBAIKAN: Pastikan menggunakan class name yang benar
+    return _isAdmin ? const AdminManagementView() : const HomeView();
+  }
+}
